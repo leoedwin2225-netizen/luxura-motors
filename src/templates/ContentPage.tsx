@@ -1,0 +1,2 @@
+import type {ReactNode} from "react";
+export default function ContentPage({eyebrow,title,description,children}:{eyebrow:string;title:string;description?:string;children:ReactNode}){return <main className="page container"><div className="page-head"><div className="eyebrow">{eyebrow}</div><h1 className="page-title">{title}</h1>{description&&<p className="muted">{description}</p>}</div>{children}</main>}

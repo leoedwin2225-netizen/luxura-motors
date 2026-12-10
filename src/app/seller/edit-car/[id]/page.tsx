@@ -1,0 +1,2 @@
+import {notFound} from "next/navigation";import {createClient} from "@/lib/supabase/server";import CarForm from "@/components/CarForm";
+export default async function EditCar({params}:{params:Promise<{id:string}>}){const {id}=await params;const supabase=await createClient();const {data:car}=await supabase.from("cars").select("*").eq("id",id).single();if(!car)notFound();return <main className="page container"><div className="eyebrow">SELLER WORKSPACE</div><h1 className="page-title">Edit listing</h1><CarForm car={car}/></main>}

@@ -1,0 +1,1 @@
+export default function Footer(){return <footer className="footer"><div className="brand">LUXURA <span>MOTORS</span></div><p>Exceptional automobiles. A more considered way to buy and sell.</p><small>© {new Date().getFullYear()} Luxura Motors. All rights reserved.</small></footer>}

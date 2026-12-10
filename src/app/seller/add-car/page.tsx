@@ -1,0 +1,2 @@
+import CarForm from "@/components/CarForm";
+export default function AddCar(){return <main className="page container"><div className="eyebrow">SELLER WORKSPACE</div><h1 className="page-title">List your vehicle</h1><p className="muted">Complete the details below. Your listing will be reviewed before it appears publicly.</p><div className="notice">Seller submissions are set to Pending until an administrator approves them.</div><CarForm/></main>}
