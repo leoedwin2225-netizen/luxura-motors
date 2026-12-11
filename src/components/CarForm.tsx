@@ -17,7 +17,6 @@ export default function CarForm({
   const [message, setMessage] = useState("");
   const [files, setFiles] = useState<FileList | null>(null);
 
-  // Safely calculate the number of existing images.
   const existingImageCount = car?.images?.length ?? 0;
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -26,103 +25,154 @@ export default function CarForm({
     setError("");
     setMessage("");
 
-    const form = new FormData(e.currentTarget);
+    const formElement = e.currentTarget;
+    const form = new FormData(formElement);
     const supabase = createClient();
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    try {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
 
-    if (!user) {
-      setError("Please sign in again.");
-      setBusy(false);
-      return;
-    }
-
-    // Keep existing images when editing a car.
-    let images: string[] = [...(car?.images ?? [])];
-
-    if (files?.length) {
-      for (const file of Array.from(files)) {
-        if (
-          !file.type.startsWith("image/") ||
-          file.size > 8 * 1024 * 1024
-        ) {
-          setError("Choose image files smaller than 8 MB each.");
-          setBusy(false);
-          return;
-        }
-
-        const path = `${user.id}/${crypto.randomUUID()}-${file.name.replace(
-          /[^a-zA-Z0-9.-]/g,
-          "_"
-        )}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from("car-images")
-          .upload(path, file, { upsert: false });
-
-        if (uploadError) {
-          setError(uploadError.message);
-          setBusy(false);
-          return;
-        }
-
-        const { data } = supabase.storage
-          .from("car-images")
-          .getPublicUrl(path);
-
-        images.push(data.publicUrl);
+      if (authError || !user) {
+        setError("Please sign in again.");
+        return;
       }
-    }
 
-    const row = {
-      seller_id: user.id,
-      title: String(form.get("title")),
-      brand: String(form.get("brand")),
-      model: String(form.get("model")),
-      year: Number(form.get("year")),
-      price: Number(form.get("price")),
-      mileage: Number(form.get("mileage")),
-      fuel: String(form.get("fuel")),
-      transmission: String(form.get("transmission")),
-      body_type: String(form.get("body_type")),
-      condition: String(form.get("condition")),
-      location: String(form.get("location")),
-      description: String(form.get("description")),
-      images,
-      status: isAdmin ? "approved" : "pending",
-    };
+      // Admin-created cars are approved only when the admin
+      // has an approved seller verification.
+      let newCarStatus: "approved" | "pending" = "pending";
 
-    const result = car
-      ? await supabase
+      if (isAdmin && !car) {
+        const { data: verification, error: verificationError } =
+          await supabase
+            .from("seller_verifications")
+            .select("status")
+            .eq("seller_id", user.id)
+            .maybeSingle();
+
+        if (verificationError) {
+          setError(
+            "Could not check your seller verification: " +
+              verificationError.message
+          );
+          return;
+        }
+
+        newCarStatus =
+          verification?.status === "verified"
+            ? "approved"
+            : "pending";
+      }
+
+      // Preserve existing images when editing.
+      const images: string[] = [...(car?.images ?? [])];
+
+      if (files?.length) {
+        for (const file of Array.from(files)) {
+          if (
+            !file.type.startsWith("image/") ||
+            file.size > 8 * 1024 * 1024
+          ) {
+            setError("Choose image files smaller than 8 MB each.");
+            return;
+          }
+
+          const safeName = file.name.replace(
+            /[^a-zA-Z0-9.-]/g,
+            "_"
+          );
+
+          const path = `${user.id}/${crypto.randomUUID()}-${safeName}`;
+
+          const { error: uploadError } = await supabase.storage
+            .from("car-images")
+            .upload(path, file, { upsert: false });
+
+          if (uploadError) {
+            setError(uploadError.message);
+            return;
+          }
+
+          const { data } = supabase.storage
+            .from("car-images")
+            .getPublicUrl(path);
+
+          images.push(data.publicUrl);
+        }
+      }
+
+      const row = {
+        title: String(form.get("title")),
+        brand: String(form.get("brand")),
+        model: String(form.get("model")),
+        year: Number(form.get("year")),
+        price: Number(form.get("price")),
+        mileage: Number(form.get("mileage")),
+        fuel: String(form.get("fuel")),
+        transmission: String(form.get("transmission")),
+        body_type: String(form.get("body_type")),
+        condition: String(form.get("condition")),
+        location: String(form.get("location")),
+        description: String(form.get("description")),
+        images,
+      };
+
+      let result;
+
+      if (car) {
+        // Do not change the original seller_id when editing.
+        // Admin edits preserve the existing listing status.
+        // Seller edits return their listing to pending review.
+        result = await supabase
           .from("cars")
           .update({
             ...row,
-            status: isAdmin ? "approved" : "pending",
+            ...(isAdmin ? {} : { status: "pending" }),
           })
-          .eq("id", car.id)
-      : await supabase.from("cars").insert(row);
+          .eq("id", car.id);
+      } else {
+        result = await supabase.from("cars").insert({
+          ...row,
+          seller_id: user.id,
+          status: newCarStatus,
+        });
+      }
 
-    if (result.error) {
-      setError(result.error.message);
-    } else {
-      setMessage(
-        car
-          ? isAdmin
-            ? "Listing updated and published."
+      if (result.error) {
+        setError(result.error.message);
+        return;
+      }
+
+      if (car) {
+        setMessage(
+          isAdmin
+            ? "Listing updated successfully."
             : "Listing updated and submitted for review."
-          : isAdmin
-            ? "Car added and published."
-            : "Your car has been submitted for admin approval."
+        );
+      } else if (isAdmin && newCarStatus === "approved") {
+        setMessage("Car added and approved for publication.");
+      } else if (isAdmin) {
+        setMessage(
+          "Car saved as pending. Submit your seller verification to become eligible for publication."
+        );
+      } else {
+        setMessage("Your car has been submitted for admin approval.");
+      }
+
+      if (!car) {
+        formElement.reset();
+        setFiles(null);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "An unexpected error occurred."
       );
-    }
-
-    setBusy(false);
-
-    if (!result.error && !car) {
-      (e.target as HTMLFormElement).reset();
-      setFiles(null);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -256,7 +306,7 @@ export default function CarForm({
             : car
               ? "Save changes"
               : isAdmin
-                ? "Publish car"
+                ? "Add vehicle"
                 : "Submit for approval"}
         </button>
       </div>
